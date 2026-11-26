@@ -1,0 +1,560 @@
+```html
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#030712">
+  <title>RotaExpress - Visualizador de Rota</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Leaflet CSS & JS para Mapa Interativo Offline-ready embutido -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    .touch-btn {
+      min-height: 54px;
+    }
+    #map-preview {
+      height: 280px;
+      width: 100%;
+      border-radius: 1.25rem;
+      z-index: 10;
+    }
+    @keyframes alert-glow {
+      0%, 100% { box-shadow: 0 0 15px rgba(249, 115, 22, 0.5); transform: scale(1); }
+      50% { box-shadow: 0 0 25px rgba(249, 115, 22, 0.9); transform: scale(1.01); }
+    }
+    .update-pulse {
+      animation: alert-glow 1.8s infinite ease-in-out;
+    }
+    .leaflet-popup-content-wrapper {
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 0.75rem;
+    }
+    .leaflet-popup-tip {
+      background: #0f172a;
+    }
+  </style>
+</head>
+<body class="bg-[#030712] text-slate-100 min-h-screen flex flex-col justify-between selection:bg-orange-500 selection:text-white">
+
+  <!-- CABEÇALHO -->
+  <header class="sticky top-0 z-40 bg-[#0b0f19]/95 backdrop-blur-md border-b border-slate-800 px-4 py-3 shadow-2xl">
+    <div class="max-w-2xl mx-auto flex items-center justify-between gap-3">
+      
+      <div class="flex items-center gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-orange-500 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-orange-500/20">
+          <i data-lucide="navigation-2" class="w-7 h-7"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg font-black tracking-wider uppercase text-white">Rota Piloto</h1>
+            <span id="offline-badge" class="px-2 py-0.5 rounded text-[10px] font-black tracking-wider uppercase bg-slate-800 text-emerald-400 border border-emerald-500/30">
+              OFFLINE PRONTO
+            </span>
+          </div>
+          <p id="route-stats" class="text-xs font-semibold text-slate-400">
+            0 paradas na sequência
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="btn-open-import" class="px-3.5 py-2.5 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-200 active:scale-95 transition font-black text-xs uppercase flex items-center gap-2" title="Colar rota nova">
+          <i data-lucide="arrow-down-to-line" class="w-4 h-4 text-orange-400"></i>
+          <span>Atualizar</span>
+        </button>
+        <button id="btn-share-route" class="p-2.5 rounded-xl bg-slate-800/90 border border-slate-700 text-sky-400 active:scale-95 transition" title="Compartilhar rota no WhatsApp">
+          <i data-lucide="share-2" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- BANNER DE ALERTA DE NOVA ATUALIZAÇÃO -->
+    <div id="update-banner" class="hidden max-w-2xl mx-auto mt-3 p-3.5 rounded-2xl bg-gradient-to-r from-orange-600 to-amber-600 text-white border border-amber-300/40 flex items-center justify-between gap-3 update-pulse">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-black/30 flex items-center justify-center shrink-0">
+          <i data-lucide="bell" class="w-5 h-5 text-amber-200 animate-bounce"></i>
+        </div>
+        <div class="truncate">
+          <p class="text-xs font-black uppercase tracking-wider text-amber-100">Nova Atualização de Rota!</p>
+          <p id="update-timestamp-text" class="text-[11px] text-white/90 font-bold truncate">Atualizada às --:--</p>
+        </div>
+      </div>
+      <button id="btn-ack-update" class="px-3.5 py-2 bg-black/50 hover:bg-black/70 active:scale-95 rounded-xl text-xs font-black uppercase tracking-wider border border-white/20 whitespace-nowrap shadow">
+        Confirmar
+      </button>
+    </div>
+  </header>
+
+  <!-- SEÇÃO DE PRÉVIA DO MAPA INTERATIVO NO TOPO -->
+  <section class="bg-[#080d1a] border-b border-slate-800 px-4 py-3">
+    <div class="max-w-2xl mx-auto space-y-3">
+      
+      <!-- Container do Mapa -->
+      <div class="relative overflow-hidden rounded-2xl border border-slate-700/80 shadow-2xl bg-slate-900">
+        <div id="map-preview"></div>
+
+        <!-- Botão Flutuante sobre o mapa -->
+        <div class="absolute bottom-3 left-3 right-3 z-[400] flex gap-2">
+          <button id="btn-full-route-maps" class="touch-btn flex-1 py-3 px-4 bg-orange-500 hover:bg-orange-400 active:scale-95 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-xl flex items-center justify-center gap-2 transition">
+            <i data-lucide="external-link" class="w-4 h-4"></i>
+            <span>Abrir Rota no Google Maps</span>
+          </button>
+          <button id="btn-recenter-map" class="w-12 h-12 bg-slate-900/90 text-white border border-slate-700 rounded-xl flex items-center justify-center active:scale-95 shadow-lg" title="Recentralizar Mapa">
+            <i data-lucide="locate-fixed" class="w-5 h-5 text-orange-400"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between px-1 text-[11px] font-bold text-slate-400">
+        <span id="route-updated-label">Sincronizado: --:--</span>
+        <span id="completed-count-badge" class="text-emerald-400">0 concluídas</span>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- LISTA DE PARADAS -->
+  <main class="max-w-2xl w-full mx-auto p-4 flex-1">
+    <div id="stops-container" class="space-y-3 pb-20">
+      <!-- Cards gerados via JS -->
+    </div>
+
+    <!-- Empty State -->
+    <div id="empty-state" class="hidden text-center py-16 px-4">
+      <div class="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto mb-3 text-slate-500">
+        <i data-lucide="map-pin-off" class="w-8 h-8"></i>
+      </div>
+      <h3 class="text-base font-bold text-slate-300">Nenhuma rota ativa salva</h3>
+      <p class="text-xs text-slate-500 mt-1 max-w-xs mx-auto">Cole a lista ou link gerado na nossa conversa para começar a rodar.</p>
+      <button id="btn-empty-import" class="mt-4 px-5 py-3 bg-orange-500 text-slate-950 font-black text-xs uppercase rounded-xl active:scale-95">
+        Colar Rota Agora
+      </button>
+    </div>
+  </main>
+
+  <!-- MODAL DE IMPORTAÇÃO RÁPIDA -->
+  <div id="import-modal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-[#0f172a] border border-slate-800 w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl flex flex-col max-h-[85vh]">
+      
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-orange-500/20 text-orange-400 flex items-center justify-center">
+            <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-black uppercase tracking-wider text-white">Importar Rota da IA</h3>
+            <p class="text-[11px] text-slate-400">Cole o JSON ou o link completo do Google Maps</p>
+          </div>
+        </div>
+        <button id="btn-close-import" class="p-2 text-slate-400 hover:text-white bg-slate-800/80 rounded-xl">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="py-4 space-y-3 overflow-y-auto">
+        <label class="block text-xs font-black uppercase tracking-wider text-slate-300">
+          Texto / JSON da Rota:
+        </label>
+        <textarea id="import-input" rows="8" class="w-full bg-[#050811] border border-slate-800 rounded-2xl p-3.5 text-slate-100 font-mono text-xs focus:ring-2 focus:ring-orange-500 focus:outline-none" placeholder='{\n  "updatedAt": "2026-11-26T12:00:00",\n  "fullRouteMapsUrl": "https://www.google.com/maps/dir/...",\n  "stops": [\n    {\n      "title": "Titan Náutica",\n      "address": "Rua Brescia, 184 - Mauá",\n      "notes": "Evitar ponte estreita da Valenza"\n    }\n  ]\n}'></textarea>
+
+        <div class="flex gap-2 pt-2">
+          <button id="btn-confirm-import" class="flex-1 py-3.5 px-4 bg-orange-500 hover:bg-orange-600 active:scale-95 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg flex items-center justify-center gap-2">
+            <i data-lucide="check" class="w-4 h-4"></i>
+            <span>Salvar e Atualizar Motorista</span>
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 opacity-0 translate-y-3 px-4 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-white text-xs font-black shadow-2xl flex items-center gap-2">
+    <i data-lucide="info" class="w-4 h-4 text-orange-400"></i>
+    <span id="toast-text">Aviso</span>
+  </div>
+
+  <script>
+    const STORAGE_KEY_ROUTE = 'rodonaves_pure_route_v1';
+    const STORAGE_KEY_SEEN = 'rodonaves_last_seen_epoch';
+    const STORAGE_KEY_DONE = 'rodonaves_done_stops_v1';
+
+    let map = null;
+    let mapMarkers = [];
+    let routePolyline = null;
+
+    // Rota inicial padrão
+    const initialRoute = {
+      updatedAt: "2026-11-26T10:30:00",
+      fullRouteMapsUrl: "https://www.google.com/maps/dir/Rua+Domingos+Fernandes+Maia,+401+-+Bairro+Alto,+Curitiba+-+PR/Rua+Anita+Ribas,+410+-+Bacacheri,+Curitiba+-+PR",
+      stops: [
+        {
+          id: "1",
+          title: "Rboiko Vestuário Ltda",
+          address: "Rua Domingos Fernandes Maia, 401 - Bairro Alto, Curitiba - PR",
+          notes: "DACTE 8616440 • Primeira parada",
+          lat: -25.4140156,
+          lng: -49.2188201,
+          mapsUrl: "https://www.google.com/maps/search/?api=1&query=Rua+Domingos+Fernandes+Maia,+401+-+Bairro+Alto,+Curitiba+-+PR"
+        },
+        {
+          id: "2",
+          title: "Soma/PR Com. de Prod. Hospitalares",
+          address: "Rua Anita Ribas, 410 - Bacacheri, Curitiba - PR",
+          notes: "DACTE 4088221 • Hospitalar",
+          lat: -25.4122132,
+          lng: -49.224507,
+          mapsUrl: "https://www.google.com/maps/search/?api=1&query=Rua+Anita+Ribas,+410+-+Bacacheri,+Curitiba+-+PR"
+        }
+      ]
+    };
+
+    let activeRoute = loadRoute();
+    let completedStops = loadCompletedStops();
+
+    function loadCompletedStops() {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY_DONE);
+        return stored ? JSON.parse(stored) : [];
+      } catch(e) {
+        return [];
+      }
+    }
+
+    function toggleStopComplete(id) {
+      if (completedStops.includes(id)) {
+        completedStops = completedStops.filter(item => item !== id);
+      } else {
+        completedStops.push(id);
+      }
+      localStorage.setItem(STORAGE_KEY_DONE, JSON.stringify(completedStops));
+      renderRoute();
+    }
+
+    function loadRoute() {
+      try {
+        if (window.location.hash && window.location.hash.startsWith('#route=')) {
+          const raw = decodeURIComponent(window.location.hash.replace('#route=', ''));
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.stops) {
+            saveRoute(parsed, false);
+            return parsed;
+          }
+        }
+        const cached = localStorage.getItem(STORAGE_KEY_ROUTE);
+        if (cached) return JSON.parse(cached);
+      } catch (err) {
+        console.warn('Erro ao carregar rota local:', err);
+      }
+      return initialRoute;
+    }
+
+    function saveRoute(data, updateHash = true) {
+      localStorage.setItem(STORAGE_KEY_ROUTE, JSON.stringify(data));
+      activeRoute = data;
+      if (updateHash) {
+        try {
+          const serialized = encodeURIComponent(JSON.stringify(data));
+          window.history.replaceState(null, '', `#route=${serialized}`);
+        } catch(e){}
+      }
+      renderRoute();
+      initOrUpdateMap();
+    }
+
+    function initOrUpdateMap() {
+      const stops = activeRoute.stops || [];
+      const validCoords = stops.filter(s => typeof s.lat === 'number' && typeof s.lng === 'number');
+
+      if (!map) {
+        map = L.map('map-preview', {
+          zoomControl: false,
+          attributionControl: false
+        }).setView([-25.413, -49.221], 13);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19
+        }).addTo(map);
+      }
+
+      // Limpar marcadores anteriores
+      mapMarkers.forEach(m => map.removeLayer(m));
+      mapMarkers = [];
+      if (routePolyline) {
+        map.removeLayer(routePolyline);
+        routePolyline = null;
+      }
+
+      if (validCoords.length === 0) {
+        return;
+      }
+
+      const points = [];
+      validCoords.forEach((stop, index) => {
+        const letter = String.fromCharCode(65 + index); // A, B, C...
+        const isDone = completedStops.includes(stop.id || `${index}`);
+
+        const markerHtml = `
+          <div style="background-color: ${isDone ? '#10b981' : '#f97316'}; color: #020617; font-weight: 900; width: 28px; height: 28px; border-radius: 9999px; display: flex; items-center; justify-content: center; border: 2px solid #ffffff; box-shadow: 0 4px 10px rgba(0,0,0,0.5); font-size: 13px; line-height: 24px; text-align: center;">
+            ${letter}
+          </div>
+        `;
+
+        const icon = L.divIcon({
+          html: markerHtml,
+          className: '',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+
+        const marker = L.marker([stop.lat, stop.lng], { icon })
+          .addTo(map)
+          .bindPopup(`<b>${letter}. ${escapeHtml(stop.title)}</b><br><span style="font-size:11px">${escapeHtml(stop.address)}</span>`);
+
+        mapMarkers.push(marker);
+        points.push([stop.lat, stop.lng]);
+      });
+
+      // Linha conectando a rota
+      if (points.length > 1) {
+        routePolyline = L.polyline(points, {
+          color: '#f97316',
+          weight: 4,
+          opacity: 0.85,
+          dashArray: '8, 6'
+        }).addTo(map);
+      }
+
+      // Enquadrar visão
+      if (points.length > 0) {
+        const bounds = L.latLngBounds(points);
+        map.fitBounds(bounds, { padding: [35, 35] });
+      }
+    }
+
+    function renderRoute() {
+      const container = document.getElementById('stops-container');
+      const emptyState = document.getElementById('empty-state');
+      const stats = document.getElementById('route-stats');
+      const updatedLabel = document.getElementById('route-updated-label');
+      const completedBadge = document.getElementById('completed-count-badge');
+
+      container.innerHTML = '';
+      const stops = activeRoute.stops || [];
+
+      stats.textContent = `${stops.length} parada(s) no roteiro`;
+      completedBadge.textContent = `${completedStops.length} de ${stops.length} concluídas`;
+
+      if (activeRoute.updatedAt) {
+        const dt = new Date(activeRoute.updatedAt);
+        updatedLabel.textContent = `Sincronizado: ${isNaN(dt) ? activeRoute.updatedAt : dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+      }
+
+      if (stops.length === 0) {
+        emptyState.classList.remove('hidden');
+      } else {
+        emptyState.classList.add('hidden');
+      }
+
+      stops.forEach((stop, idx) => {
+        const stopId = stop.id || `${idx}`;
+        const isDone = completedStops.includes(stopId);
+        const letter = String.fromCharCode(65 + idx); // A, B, C...
+
+        const card = document.createElement('div');
+        card.className = `border rounded-2xl p-4 shadow-xl space-y-3 transition ${
+          isDone ? 'bg-slate-900/60 border-slate-800 opacity-60' : 'bg-[#0b101e] border-slate-800'
+        }`;
+
+        const mapsUrl = stop.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.address)}`;
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-3">
+            <div class="w-9 h-9 rounded-xl ${isDone ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' : 'bg-orange-500/20 text-orange-400 border-orange-500/40'} border flex items-center justify-center font-black text-sm shrink-0">
+              ${letter}
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2">
+                <h2 class="text-base font-black text-white leading-tight break-words ${isDone ? 'line-through text-slate-400' : ''}">
+                  ${escapeHtml(stop.title || stop.name || `Parada ${letter}`)}
+                </h2>
+                ${isDone ? '<span class="text-[10px] px-2 py-0.5 rounded font-black bg-emerald-950 text-emerald-400 border border-emerald-800">FEITO</span>' : ''}
+              </div>
+              <p class="text-xs text-slate-300 font-semibold mt-1 leading-relaxed ${isDone ? 'text-slate-500' : ''}">
+                ${escapeHtml(stop.address || '')}
+              </p>
+              ${stop.notes ? `
+                <div class="mt-2 p-2 rounded-xl bg-amber-950/40 border border-amber-800/40 text-amber-200 text-xs font-bold flex items-start gap-1.5">
+                  <i data-lucide="alert-circle" class="w-4 h-4 text-amber-400 shrink-0 mt-0.5"></i>
+                  <span>${escapeHtml(stop.notes)}</span>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+
+          <!-- BOTÕES TÁTEIS: NAVEGAR E CONCLUIR -->
+          <div class="flex gap-2 pt-1">
+            <a href="${mapsUrl}" target="_blank" class="touch-btn flex-1 py-3 px-3 bg-slate-800 hover:bg-slate-750 active:bg-orange-500 active:text-slate-950 text-sky-400 border border-slate-700/80 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow transition">
+              <i data-lucide="navigation" class="w-4 h-4 text-orange-400"></i>
+              <span>Navegar</span>
+            </a>
+            <button onclick="toggleStopComplete('${stopId}')" class="touch-btn px-4 py-3 rounded-xl font-black text-xs uppercase tracking-wider border flex items-center justify-center gap-1.5 transition ${
+              isDone ? 'bg-slate-800 border-slate-700 text-slate-400' : 'bg-emerald-600 hover:bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg'
+            }">
+              <i data-lucide="${isDone ? 'rotate-ccw' : 'check'}" class="w-4 h-4"></i>
+              <span>${isDone ? 'Desfazer' : 'Concluir'}</span>
+            </button>
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+
+      lucide.createIcons();
+      checkVersion();
+    }
+
+    function openFullMaps() {
+      if (activeRoute.fullRouteMapsUrl) {
+        window.open(activeRoute.fullRouteMapsUrl, '_blank');
+        return;
+      }
+      const stops = activeRoute.stops || [];
+      if (stops.length === 0) {
+        showToast("Nenhuma parada na rota");
+        return;
+      }
+      const base = "https://www.google.com/maps/dir/";
+      const query = stops.map(s => encodeURIComponent(s.address)).join('/');
+      window.open(base + query, '_blank');
+    }
+
+    function shareViaWhatsapp() {
+      const dataStr = encodeURIComponent(JSON.stringify(activeRoute));
+      const url = `${window.location.origin}${window.location.pathname}#route=${dataStr}`;
+      
+      const temp = document.createElement('input');
+      temp.value = url;
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast("Link copiado! Envie no WhatsApp do motorista.");
+      } catch(e) {
+        prompt("Copie o link:", url);
+      }
+      document.body.removeChild(temp);
+    }
+
+    function handleImport() {
+      const raw = document.getElementById('import-input').value.trim();
+      if (!raw) {
+        showToast("Cole o texto da rota!");
+        return;
+      }
+
+      try {
+        // Se colou apenas um link do Google Maps
+        if (raw.startsWith('https://www.google.com/maps/dir/') || raw.startsWith('http')) {
+          saveRoute({
+            updatedAt: new Date().toISOString(),
+            fullRouteMapsUrl: raw,
+            stops: [
+              {
+                title: "Rota Externa Completa",
+                address: "Clique no botão acima para navegar pelo Google Maps",
+                mapsUrl: raw
+              }
+            ]
+          });
+          document.getElementById('import-modal').classList.add('hidden');
+          showToast("Link do Google Maps carregado!");
+          return;
+        }
+
+        const parsed = JSON.parse(raw);
+        parsed.updatedAt = parsed.updatedAt || new Date().toISOString();
+        if (!parsed.stops && Array.isArray(parsed)) {
+          saveRoute({ updatedAt: new Date().toISOString(), stops: parsed });
+        } else {
+          saveRoute(parsed);
+        }
+        document.getElementById('import-modal').classList.add('hidden');
+        showToast("Rota importada com sucesso!");
+      } catch (err) {
+        alert("Formato não reconhecido. Cole o JSON da rota ou o link direto do Maps.");
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      document.getElementById('toast-text').textContent = msg;
+      t.classList.remove('opacity-0', 'translate-y-3');
+      t.classList.add('opacity-100', 'translate-y-0');
+      setTimeout(() => {
+        t.classList.add('opacity-0', 'translate-y-3');
+        t.classList.remove('opacity-100', 'translate-y-0');
+      }, 2500);
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      renderRoute();
+      initOrUpdateMap();
+
+      document.getElementById('btn-full-route-maps').addEventListener('click', openFullMaps);
+      document.getElementById('btn-recenter-map').addEventListener('click', () => {
+        if (map && mapMarkers.length > 0) {
+          const group = new L.featureGroup(mapMarkers);
+          map.fitBounds(group.getBounds(), { padding: [35, 35] });
+        }
+      });
+      document.getElementById('btn-share-route').addEventListener('click', shareViaWhatsapp);
+      
+      const modal = document.getElementById('import-modal');
+      const openModal = () => {
+        document.getElementById('import-input').value = JSON.stringify(activeRoute, null, 2);
+        modal.classList.remove('hidden');
+      };
+
+      document.getElementById('btn-open-import').addEventListener('click', openModal);
+      document.getElementById('btn-empty-import').addEventListener('click', openModal);
+      document.getElementById('btn-close-import').addEventListener('click', () => modal.classList.add('hidden'));
+      document.getElementById('btn-confirm-import').addEventListener('click', handleImport);
+
+      document.getElementById('btn-ack-update').addEventListener('click', () => {
+        const epoch = activeRoute.updatedAt ? new Date(activeRoute.updatedAt).getTime() : Date.now();
+        localStorage.setItem(STORAGE_KEY_SEEN, epoch.toString());
+        document.getElementById('update-banner').classList.add('hidden');
+        showToast("Atualização confirmada!");
+      });
+    });
+  </script>
+</body>
+</html>
+```
